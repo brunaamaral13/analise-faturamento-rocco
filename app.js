@@ -66,6 +66,13 @@ function norm(s) {
     .trim();
 }
 
+function canonVend(raw) {
+  const t = String(raw || "").trim();
+  if (!t) return "—";
+  if (norm(t) === "gil") return "GIL";
+  return t;
+}
+
 function parseMoney(s) {
   if (s == null || s === "") return 0;
   const t = String(s).replace(/R\$\s?/gi, "").trim();
@@ -136,7 +143,7 @@ function parseCsv(text) {
     if (!month) continue;
     const sku = (p[idx.sku] || "").trim();
     const cat = (p[idx.categoria] || "").trim() || "—";
-    const vend = (p[idx.vendedor] || "").trim() || "—";
+    const vend = canonVend(p[idx.vendedor]);
     const loja = (p[idx.loja] || "").trim() || "—";
     const uf = (p[idx["uf loja"]] || "").trim().toUpperCase() || "—";
     const grupo = (p[idx["grupo economico"]] || "").trim() || "—";

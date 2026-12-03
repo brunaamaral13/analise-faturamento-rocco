@@ -1932,10 +1932,8 @@ function buildFilters() {
   for (const dim of DIMS) {
     const options = dimOptionsHtml(dim.key, valuesForDim(dim.key));
     menus.push(filterMenu(dim.key, dim.label, options));
-    if (dim.key === "vendedor") {
-      menus.push(filterMenu("cliente", "Cliente", clientOptionsHtml(portfolioClients()), "menu-client"));
-    }
   }
+  menus.push(filterMenu("cliente", "Cliente", clientOptionsHtml(portfolioClients()), "menu-client"));
   clientMenuSig = DIMS.map((dim) => dim.key + ":" + [...state.filters[dim.key]].sort().join(",")).join("|");
   dimMenuSig = [...state.filters.vendedor].sort().join(",");
   bar.innerHTML = menus.join("");
