@@ -153,7 +153,7 @@ function mountSellIn() {
       frame.dataset.ready = "1";
       send();
     }, { once: true });
-    frame.src = "sell-in/dashboard.html?embed=1&v=20261203-filtros";
+    frame.src = "sell-in/dashboard.html?embed=1&v=20261203-leve";
     return;
   }
   if (frame.dataset.ready === "1") send();

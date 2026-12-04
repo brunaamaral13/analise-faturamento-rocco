@@ -69,8 +69,7 @@ function norm(s) {
 function canonVend(raw) {
   const t = String(raw || "").trim();
   if (!t) return "—";
-  if (norm(t) === "gil") return "GIL";
-  return t;
+  return t.toLocaleUpperCase("pt-BR");
 }
 
 function parseMoney(s) {
@@ -372,19 +371,48 @@ function buildNewStores(rows, maxKey) {
   state.newSince = start;
 }
 
+let rowCacheSig = "";
+const rowCache = new Map();
+
+function rowFilterSig() {
+  const parts = [];
+  for (const dim of DIMS) parts.push([...state.filters[dim.key]].sort().join("\u0001"));
+  parts.push(state.novos ? "1" : "0", [...state.sku].sort().join("\u0001"), [...state.authors].sort().join("\u0001"));
+  return parts.join("\u0002");
+}
+
+function effectiveExcept(except) {
+  if (!except) return "";
+  if (except === "novos") return state.novos ? "novos" : "";
+  if (except === "sku") return state.sku.size ? "sku" : "";
+  if (except === "autor") return state.authors.size ? "autor" : "";
+  if (state.filters[except] && !state.filters[except].size) return "";
+  return except;
+}
+
 function filteredRows(except = null) {
+  const sig = rowFilterSig();
+  if (sig !== rowCacheSig) {
+    rowCache.clear();
+    rowCacheSig = sig;
+  }
+  const key = effectiveExcept(except);
+  const cached = rowCache.get(key);
+  if (cached) return cached;
   const f = state.filters;
-  return state.rows.filter((r) => {
-    if (state.novos && except !== "novos" && !state.newStoreIds.has(storeId(r))) return false;
-    if (except !== "sku" && state.sku.size && !state.sku.has(r.sku)) return false;
-    if (except !== "autor" && state.authors.size && !state.authors.has(norm(r.autor))) return false;
+  const rows = state.rows.filter((r) => {
+    if (state.novos && key !== "novos" && !state.newStoreIds.has(storeId(r))) return false;
+    if (key !== "sku" && state.sku.size && !state.sku.has(r.sku)) return false;
+    if (key !== "autor" && state.authors.size && !state.authors.has(norm(r.autor))) return false;
     for (const dim of DIMS) {
-      if (except === dim.key) continue;
+      if (key === dim.key) continue;
       const set = f[dim.key];
       if (set.size && !set.has(r[dim.field])) return false;
     }
     return true;
   });
+  rowCache.set(key, rows);
+  return rows;
 }
 
 function hasActiveFilters() {
@@ -623,6 +651,16 @@ function renderFilterBar() {
       ? `Recorte ativo — ${scope}. Todos os painéis, rankings e listas usam só esses dados.`
       : "Comece pelo vendedor. Depois cruze grupo econômico, loja, UF ou categoria — os painéis e o ranking de itens acompanham o recorte. A data vale pelo mês inteiro.";
   }
+}
+
+function setOpenMenu(key) {
+  state.openMenu = key || null;
+  document.querySelectorAll("#filterBar .menu").forEach((menu) => {
+    const open = menu.getAttribute("data-menu") === state.openMenu;
+    menu.classList.toggle("is-on", open);
+    const panel = menu.querySelector(".menu-panel");
+    if (panel) panel.hidden = !open;
+  });
 }
 
 function renderChips() {
@@ -1049,13 +1087,26 @@ function renderKpis(curRows, prevRows, stopped, novos) {
   }
 }
 
-function sumMonths(rows, year, m0, m1) {
+function totalsByMonth(rows) {
+  const fat = new Map();
+  const vol = new Map();
+  for (let i = 0; i < rows.length; i++) {
+    const row = rows[i];
+    const key = row.y * 12 + row.m;
+    fat.set(key, (fat.get(key) || 0) + row.fat);
+    vol.set(key, (vol.get(key) || 0) + row.vol);
+  }
+  return { fat, vol };
+}
+
+function sumMonths(rows, year, m0, m1, totals) {
+  const bag = totals || totalsByMonth(rows);
   let fat = 0;
   let vol = 0;
-  for (const row of rows) {
-    if (row.y !== year || row.m < m0 || row.m > m1) continue;
-    fat += row.fat;
-    vol += row.vol;
+  const base = year * 12;
+  for (let m = m0; m <= m1; m++) {
+    fat += bag.fat.get(base + m) || 0;
+    vol += bag.vol.get(base + m) || 0;
   }
   return { fat, vol };
 }
@@ -1071,6 +1122,7 @@ function trendBuckets(view) {
 }
 
 function renderTrend(rows) {
+  const totals = totalsByMonth(rows);
   const view = state.trendView || "mensal";
   const anchor = state.meta.lastMonth[state.analysisYear] ?? 11;
   const compareYears = state.meta.years.slice(-3);
@@ -1094,7 +1146,7 @@ function renderTrend(rows) {
     const fat = [];
     const vol = [];
     for (const year of shown) {
-      const sum = sumMonths(rows, year, 0, m1);
+      const sum = sumMonths(rows, year, 0, m1, totals);
       fat.push(sum.fat);
       vol.push(sum.vol);
     }
@@ -1122,13 +1174,13 @@ function renderTrend(rows) {
             vol.push(null);
             continue;
           }
-          const sum = sumMonths(rows, year, bucket.m0, Math.min(bucket.m1, last));
+          const sum = sumMonths(rows, year, bucket.m0, Math.min(bucket.m1, last), totals);
           runningFat += sum.fat;
           runningVol += sum.vol;
           fat.push(runningFat);
           vol.push(runningVol);
         } else {
-          const sum = sumMonths(rows, year, bucket.m0, bucket.m1);
+          const sum = sumMonths(rows, year, bucket.m0, bucket.m1, totals);
           fat.push(sum.fat);
           vol.push(sum.vol);
         }
@@ -2434,8 +2486,7 @@ function wire() {
     const open = t.closest("[data-open]");
     if (open) {
       const key = open.getAttribute("data-open");
-      state.openMenu = state.openMenu === key ? null : key;
-      renderFilterBar();
+      setOpenMenu(state.openMenu === key ? null : key);
       return;
     }
 
@@ -2576,10 +2627,7 @@ function wire() {
     }
 
     if (!t.closest(".menu")) {
-      if (state.openMenu) {
-        state.openMenu = null;
-        renderFilterBar();
-      }
+        if (state.openMenu) setOpenMenu(null);
     }
   });
 
@@ -2839,8 +2887,7 @@ function wire() {
   document.addEventListener("keydown", (e) => {
     if (e.key !== "Escape") return;
     if (state.openMenu) {
-      state.openMenu = null;
-      renderFilterBar();
+      setOpenMenu(null);
       return;
     }
     if (state.drawerLoja) closeLojaDrawer();

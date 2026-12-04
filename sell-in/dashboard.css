@@ -309,6 +309,7 @@ body.is-drag .drop { border-color: var(--red); transform: translateY(-2px); }
   border: 0; background: transparent; color: var(--red); font-weight: 650; font-size: 13px; padding: 4px 6px;
 }
 .menu-list { max-height: 260px; overflow: auto; }
+.menu-more { margin: 8px 4px 2px; font-size: 12px; line-height: 1.35; color: var(--muted); }
 .opt {
   display: flex; align-items: center; gap: 8px;
   padding: 7px 6px; border-radius: 8px; font-size: 14px; cursor: pointer;
@@ -568,6 +569,7 @@ body.is-drag .drop { border-color: var(--red); transform: translateY(-2px); }
 .how li { margin: 4px 0; }
 
 .rank-scroll { max-height: 520px; overflow: auto; }
+.rank-more { margin: 8px 2px 2px; }
 .rank-table { width: 100%; border-collapse: collapse; font-size: 13.5px; }
 .rank-table th {
   position: sticky; top: 0; background: #fff; z-index: 1;

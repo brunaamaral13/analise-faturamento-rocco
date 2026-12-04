@@ -44,6 +44,8 @@ const state = {
   searchPick: null,
   hideZeros: true,
   rankSort: { key: "revenue", dir: "desc" },
+  rankShown: 80,
+  rankSig: "",
   openMenu: null,
   options: null
 };
@@ -1597,7 +1599,30 @@ function renderSearchHit() {
     + (hits.length > shown.length ? `<p class="search-more">Mais ${hits.length - shown.length} ${hits.length - shown.length === 1 ? "cliente" : "clientes"}. Continue o código.</p>` : "");
 }
 
+function rankingSignature() {
+  const filters = state.filters;
+  return [
+    state.analysisYear,
+    state.period ? state.period.type + ":" + state.period.index : "",
+    state.cohort || "",
+    state.hideZeros ? "1" : "0",
+    state.rankSort.key + state.rankSort.dir,
+    state.search,
+    state.searchPick || "",
+    [...filters.vendedor].sort().join(","),
+    [...filters.rede].sort().join(","),
+    [...filters.tipo].sort().join(","),
+    [...filters.uf].sort().join(","),
+    [...filters.cliente].sort().join(",")
+  ].join("|");
+}
+
 function renderRanking(win) {
+  const sig = rankingSignature();
+  if (sig !== state.rankSig) {
+    state.rankSig = sig;
+    state.rankShown = 80;
+  }
   const list = population({ win, focus: false });
   let rows = list.map((client) => {
     const met = metrics(client, win.year, win.m0, win.m1);
@@ -1618,6 +1643,7 @@ function renderRanking(win) {
     return (a.met.cur - b.met.cur) * dir;
   });
   const max = rows.reduce((m, row) => Math.max(m, row.met.cur), 0);
+  const shown = rows.slice(0, state.rankShown || 80);
   const vend = state.filters.vendedor;
   $("rankTitle").textContent = vend.size === 1 ? "Ranking · " + [...vend][0] : "Ranking de clientes";
   $("rankCount").textContent = rows.length.toLocaleString("pt-BR") + " clientes · "
@@ -1629,7 +1655,7 @@ function renderRanking(win) {
     button.textContent = labels[button.dataset.sort] || button.dataset.sort;
     if (on) button.textContent += state.rankSort.dir === "asc" ? " ↑" : " ↓";
   });
-  $("rankBody").innerHTML = rows.length ? rows.map((row, index) => {
+  $("rankBody").innerHTML = shown.length ? shown.map((row, index) => {
     const client = row.client;
     const medal = index < 3 ? ` medal-${index + 1}` : "";
     const pctClass = row.met.pct == null ? "up" : row.met.pct > 0.05 ? "up" : row.met.pct < -0.05 ? "down" : "flat";
@@ -1645,6 +1671,15 @@ function renderRanking(win) {
       <td class="num"><span class="var ${pctClass}">${formatPct(row.met.pct)}</span></td>
     </tr>`;
   }).join("") : `<tr><td class="empty-row" colspan="5">Nenhum cliente neste recorte.</td></tr>`;
+  const more = $("rankMore");
+  if (more) {
+    const left = rows.length - shown.length;
+    more.hidden = left <= 0;
+    if (left > 0) {
+      const step = Math.min(80, left);
+      more.textContent = "Mostrar mais " + step.toLocaleString("pt-BR") + " · " + shown.length.toLocaleString("pt-BR") + " de " + rows.length.toLocaleString("pt-BR");
+    }
+  }
 }
 
 function renderDrawer(win) {
@@ -1843,10 +1878,26 @@ function portfolioClients() {
     .sort((a, b) => a.nome.localeCompare(b.nome, "pt-BR"));
 }
 
-function clientOptionsHtml(clients) {
-  return clients.map((client) =>
-    `<label class="opt" data-label="${esc(client.nome + " " + (client.cod || "") + " " + (client.cnpj || ""))}"><input type="checkbox" data-filter-dim="cliente" data-filter-value="${esc(client.id)}"><span>${esc(client.nome)}</span></label>`
-  ).join("");
+function clientOptionsHtml(clients, query) {
+  const q = norm(query || "");
+  const matched = [];
+  for (const client of clients) {
+    const label = norm(client.nome + " " + (client.cod || "") + " " + (client.cnpj || ""));
+    if (q && !label.includes(q)) continue;
+    matched.push(client);
+  }
+  matched.sort((a, b) => (state.filters.cliente.has(a.id) ? 0 : 1) - (state.filters.cliente.has(b.id) ? 0 : 1));
+  const visible = matched.slice(0, 80);
+  const hidden = matched.length - visible.length;
+  const items = visible.map((client) => {
+    const on = state.filters.cliente.has(client.id) ? " checked" : "";
+    return `<label class="opt" data-label="${esc(client.nome + " " + (client.cod || "") + " " + (client.cnpj || ""))}"><input type="checkbox" data-filter-dim="cliente" data-filter-value="${esc(client.id)}"${on}><span>${esc(client.nome)}</span></label>`;
+  }).join("");
+  const note = hidden > 0
+    ? `<p class="menu-more">Mostrando ${visible.length.toLocaleString("pt-BR")} de ${matched.length.toLocaleString("pt-BR")}. Continue digitando para achar.</p>`
+    : "";
+  if (!items) return `<p class="empty-row">Nenhum cliente nesta carteira.</p>`;
+  return items + note;
 }
 
 function clientsForVendor() {
@@ -1895,20 +1946,13 @@ function pruneClientFilter() {
 function syncClientMenu() {
   const menu = document.querySelector(".menu-client");
   if (!menu) return;
-  const sig = DIMS.map((dim) => dim.key + ":" + [...state.filters[dim.key]].sort().join(",")).join("|");
+  const search = menu.querySelector("input[type=search]");
+  const q = search ? search.value : "";
+  const sig = DIMS.map((dim) => dim.key + ":" + [...state.filters[dim.key]].sort().join(",")).join("|") + "\n" + q;
   if (sig === clientMenuSig) return;
   clientMenuSig = sig;
   const list = menu.querySelector(".menu-list");
-  const search = menu.querySelector("input[type=search]");
-  const q = norm(search ? search.value : "");
-  const clients = portfolioClients();
-  list.innerHTML = clients.length
-    ? clientOptionsHtml(clients)
-    : `<p class="empty-row">Nenhum cliente nesta carteira.</p>`;
-  if (!q) return;
-  list.querySelectorAll(".opt").forEach((opt) => {
-    opt.hidden = !norm(opt.dataset.label).includes(q);
-  });
+  list.innerHTML = clientOptionsHtml(portfolioClients(), q);
 }
 
 function filterMenu(dim, label, options, extraClass) {
@@ -1933,7 +1977,7 @@ function buildFilters() {
     const options = dimOptionsHtml(dim.key, valuesForDim(dim.key));
     menus.push(filterMenu(dim.key, dim.label, options));
   }
-  menus.push(filterMenu("cliente", "Cliente", clientOptionsHtml(portfolioClients()), "menu-client"));
+  menus.push(filterMenu("cliente", "Cliente", clientOptionsHtml(portfolioClients(), ""), "menu-client"));
   clientMenuSig = DIMS.map((dim) => dim.key + ":" + [...state.filters[dim.key]].sort().join(",")).join("|");
   dimMenuSig = [...state.filters.vendedor].sort().join(",");
   bar.innerHTML = menus.join("");
@@ -1955,8 +1999,14 @@ function buildFilters() {
   bar.querySelectorAll(".menu-panel").forEach((panel) => panel.addEventListener("click", (event) => event.stopPropagation()));
   bar.querySelectorAll("input[type=search]").forEach((input) => {
     input.addEventListener("input", () => {
+      const menu = input.closest(".menu");
+      if (menu.classList.contains("menu-client")) {
+        clientMenuSig = "";
+        syncClientMenu();
+        return;
+      }
       const q = norm(input.value);
-      input.closest(".menu").querySelectorAll(".opt").forEach((opt) => {
+      menu.querySelectorAll(".opt").forEach((opt) => {
         opt.hidden = q.length > 0 && !norm(opt.dataset.label).includes(q);
       });
     });
@@ -1974,6 +2024,8 @@ function resetViewState() {
   state.searchPick = null;
   state.analysisYear = state.meta.maxYear;
   state.rankSort = { key: "revenue", dir: "desc" };
+  state.rankShown = 80;
+  state.rankSig = "";
   state.ufSort = "desc";
   state.openMenu = null;
   $("q").value = "";
@@ -2146,10 +2198,19 @@ function bind() {
     const dim = menu.dataset.dim;
     const set = state.filters[dim];
     if (act.dataset.act === "all") {
-      menu.querySelectorAll(".opt").forEach((opt) => {
-        if (opt.hidden) return;
-        set.add(opt.querySelector("input").dataset.filterValue);
-      });
+      if (dim === "cliente") {
+        const q = norm(menu.querySelector("input[type=search]")?.value || "");
+        for (const client of portfolioClients()) {
+          const label = norm(client.nome + " " + (client.cod || "") + " " + (client.cnpj || ""));
+          if (q && !label.includes(q)) continue;
+          set.add(client.id);
+        }
+      } else {
+        menu.querySelectorAll(".opt").forEach((opt) => {
+          if (opt.hidden) return;
+          set.add(opt.querySelector("input").dataset.filterValue);
+        });
+      }
     } else set.clear();
     renderAll();
   }, true);
@@ -2271,6 +2332,11 @@ function bind() {
     const key = button.dataset.sort;
     if (state.rankSort.key === key) state.rankSort.dir = state.rankSort.dir === "asc" ? "desc" : "asc";
     else state.rankSort = { key, dir: key === "name" ? "asc" : "desc" };
+    renderAll();
+  });
+
+  $("rankMore")?.addEventListener("click", () => {
+    state.rankShown = (state.rankShown || 80) + 80;
     renderAll();
   });
 
